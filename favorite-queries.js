@@ -4,6 +4,11 @@
     if (window.lampaFavoriteQueries) return;
     var L = window.Lampa;
     if (!L || !L.Input || !L.Select) return;
+    // Lampa displays the input at layer 120 and the selection menu at 55.
+    var layer = document.createElement('style');
+    layer.id = 'query-menu-layer';
+    layer.textContent = 'body.keyboard-input--visible.selectbox--open .selectbox{z-index:150!important}';
+    document.head.appendChild(layer);
     var key = 'favorite_queries_records_v1';
     var editors = new WeakMap();
     var original = L.Input.edit;
