@@ -1,18 +1,20 @@
 /* Label the pinned Filmix source without changing the original button or its priority hash. */
 (function () {
     'use strict';
-    if (document.getElementById('filmix-priority-label')) return;
-    var button = '.full-start-new__buttons .button--priority[data-subtitle="Filmix v1.0.7"]';
-    var style = document.createElement('style');
+    if (window.filmixVersionIndependent) return;
+    window.filmixVersionIndependent = true;
+    var style = document.getElementById('filmix-priority-label') || document.createElement('style');
     style.id = 'filmix-priority-label';
+    var button = '.full-start-new__buttons .filmix-pinned';
     style.textContent = button + '{width:auto!important;max-width:none!important;}' +
         button + ' > span{display:none!important;}' +
         button + '::after{content:"Filmix";display:inline-block;margin-left:.35em;color:inherit;font-weight:600;white-space:nowrap;}';
-    document.head.appendChild(style);
-    if (!/iPhone|iPod/.test(navigator.userAgent) &&
-        !(navigator.maxTouchPoints > 1 && /Mac|iPad/.test(navigator.platform))) return;
+    if (!style.parentNode) document.head.appendChild(style);
 
-    var version = 'Filmix v1.0.7';
+    function isFilmix(node) {
+        var subtitle = node.getAttribute('data-subtitle') || window.jQuery(node).data('subtitle');
+        return /^filmix(?:\s+v?\d+(?:\.\d+)+(?:[-+][\w.-]+)?)?$/i.test(String(subtitle || '').trim());
+    }
     var movies = new WeakMap();
     function canOpen(card) {
         return movies.has(card) && window.Lampa && Lampa.Component.get('online_fxapi');
@@ -20,8 +22,7 @@
     function sourceIn(card) {
         var choices = card.querySelectorAll('.buttons--container .full-start__button:not(.hide)');
         for (var i = 0; i < choices.length; i++) {
-            var subtitle = choices[i].getAttribute('data-subtitle') || window.jQuery(choices[i]).data('subtitle');
-            if (String(subtitle || '').trim() === version) return choices[i];
+            if (isFilmix(choices[i])) return choices[i];
         }
     }
     function update(row) {
@@ -29,7 +30,12 @@
         if (!card) return;
         var custom = row.querySelector('.filmix-iphone-shortcut');
         var source = sourceIn(card);
-        if ((!source && !canOpen(card)) || row.querySelector('.button--priority[data-subtitle="Filmix v1.0.7"]')) {
+        var pinned = row.querySelector('.button--priority');
+        var matched = !!pinned && isFilmix(pinned);
+        if (pinned && pinned.classList.contains('filmix-pinned') !== matched) {
+            pinned.classList.toggle('filmix-pinned', matched);
+        }
+        if (matched || (!source && !canOpen(card))) {
             if (custom) custom.remove();
             return;
         }
@@ -37,7 +43,7 @@
         var btn = document.createElement('div');
         btn.className = 'full-start__button selector filmix-iphone-shortcut';
         btn.setAttribute('role', 'button');
-        btn.setAttribute('aria-label', version);
+        btn.setAttribute('aria-label', 'Filmix');
         btn.style.cssText = 'width:auto!important;max-width:none!important;';
         btn.textContent = 'Filmix';
         var last = 0;
@@ -67,6 +73,7 @@
     var selector = '.full-start-new__buttons, .full-start-new, .buttons--container, .full-start__button';
     new MutationObserver(function (changes) {
         var relevant = changes.some(function (change) {
+            if (change.type === 'attributes' && change.target.classList.contains('filmix-iphone-shortcut')) return false;
             if (change.target.closest && change.target.closest('.buttons--container, .full-start-new__buttons')) return true;
             return Array.prototype.some.call(change.addedNodes, function (node) {
                 return node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector));
