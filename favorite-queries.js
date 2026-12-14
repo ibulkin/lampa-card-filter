@@ -78,6 +78,8 @@
         var target = editor(root);
         if (!target) return;
         var previous = L.Controller.enabled().name;
+        var meta = editors.get(root);
+        var keyboard = meta && meta.keyboard;
         var value = target.get().trim();
         var list;
         try { list = read(); } catch (error) { return L.Noty.show('Избранные запросы недоступны'); }
@@ -85,8 +87,17 @@
         function back() {
             busy = false;
             if (!visible(root)) return;
-            L.Controller.toggle(previous);
-            if (target.focus) target.focus();
+            function resume() {
+                if (!visible(root) || busy || L.Select.opened()) return;
+                if (keyboard && typeof keyboard.toggle === 'function') keyboard.toggle();
+                else L.Controller.toggle(previous);
+                if (target.focus) target.focus();
+            }
+            setTimeout(resume, 80);
+            setTimeout(function () {
+                if (keyboard && visible(root) && !busy && !L.Select.opened() &&
+                    L.Controller.enabled().name === 'content') resume();
+            }, 450);
         }
         function change(text, remove) {
             try {
@@ -133,13 +144,16 @@
             });
         }
         if (root.contains(document.activeElement)) document.activeElement.blur();
-        show(false);
+        setTimeout(function () {
+            if (!visible(root)) { busy = false; return; }
+            try { show(false); } catch (error) { back(); }
+        }, 100);
     }
     L.Input.edit = function (params) {
         var result = original.apply(this, arguments);
         var roots = document.querySelectorAll('.settings-input');
         var root = roots[roots.length - 1];
-        if (root && params) editors.set(root, {blocked:!!params.password || sensitive.test(params.title), search:searching.test(params.title) || params.layout === 'search'});
+        if (root && params) editors.set(root, {keyboard:result, blocked:!!params.password || sensitive.test(params.title), search:searching.test(params.title) || params.layout === 'search'});
         return result;
     };
     var selector = '.settings-input, .search__body, .search-box, input[type=search], input[role=searchbox]:not([type=password])';
