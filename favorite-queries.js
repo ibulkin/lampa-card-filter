@@ -76,6 +76,23 @@
             }
         };
     }
+    function change(text, remove) {
+        if (text.length > 300 || /<|&#?\w+;/.test(text)) {
+            L.Noty.show('Допустимо до 300 символов без разметки');
+            return;
+        }
+        try {
+            var old = records().find(function (row) { return row.text === text; });
+            if (old && old.deleted === remove) {
+                L.Noty.show(remove ? 'Запрос уже удалён' : 'Запрос уже в избранном');
+                return;
+            }
+            var entry = {text:text, time:Math.max(Date.now(), old ? old.time + 1 : 0), deleted:remove};
+            merge([entry]);
+            if (sync) sync([entry]);
+            L.Noty.show(remove ? 'Запрос удалён' : 'Запрос сохранён');
+        } catch (error) { L.Noty.show('Не удалось изменить избранное'); }
+    }
     function menu(root) {
         if (busy || !visible(root)) return;
         var target = editor(root);
@@ -102,16 +119,6 @@
                     L.Controller.enabled().name === 'content') resume();
             }, 450);
         }
-        function change(text, remove) {
-            try {
-                var old = records().find(function (row) { return row.text === text; });
-                var entry = {text:text, time:Math.max(Date.now(), old ? old.time + 1 : 0), deleted:remove};
-                merge([entry]);
-                if (sync) sync([entry]);
-                L.Noty.show(remove ? 'Запрос удалён' : 'Запрос сохранён');
-            } catch (error) { L.Noty.show('Не удалось изменить избранное'); }
-            back();
-        }
         function show(remove) {
             var items = list.map(function (text) {
                 return {title:escapeText(text), query:text};
@@ -121,7 +128,7 @@
             }
             if (!remove && list.length) items.push({title:'Удалить из избранного…', manage:true});
             if (!items.length) {
-                items.push({title:'Пока нет сохранённых запросов', subtitle:'Введите текст → красная кнопка → «Сохранить запрос» → ОК', empty:true});
+                items.push({title:'Пока нет сохранённых запросов', subtitle:'Введите текст и нажмите красную кнопку', empty:true});
             }
             L.Select.show({
                 title:remove ? 'Какой запрос удалить?' : 'Избранные запросы',
@@ -130,14 +137,10 @@
                 onSelect:function (item) {
                     if (item.empty) return back();
                     if (item.manage) return show(true);
-                    if (item.save) {
-                        if (value.length > 300 || /<|&#?\w+;/.test(value)) {
-                            L.Noty.show('Допустимо до 300 символов без разметки');
-                            return back();
-                        }
-                        return change(value, false);
+                    if (item.save || remove) {
+                        change(remove ? item.query : value, remove);
+                        return back();
                     }
-                    if (remove) return change(item.query, true);
                     try {
                         if (!visible(root) || /<|&#?\w+;/.test(item.query)) throw Error();
                         target.put(item.query);
@@ -206,10 +209,14 @@
         var roots = document.querySelectorAll(selector);
         for (var i = roots.length - 1; i >= 0; i--) {
             if (!visible(roots[i])) continue;
-            if (!editor(roots[i])) return;
+            var target = editor(roots[i]);
+            if (!target) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            if (!event.repeat) menu(roots[i]);
+            if (event.repeat) return;
+            var text = target.get().trim();
+            if (text) change(text, false);
+            else menu(roots[i]);
             return;
         }
     }, true);
