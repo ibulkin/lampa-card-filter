@@ -33,7 +33,10 @@
             else rows[i] = next;
             changed = true;
         });
-        if (changed) localStorage.setItem(key, JSON.stringify(rows));
+        if (changed) {
+            localStorage.setItem(key, JSON.stringify(rows));
+            document.querySelectorAll('.favorite-queries-button').forEach(updateLabel);
+        }
     }
     function escapeText(value) {
         return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -118,14 +121,14 @@
             }
             if (!remove && list.length) items.push({title:'Удалить из избранного…', manage:true});
             if (!items.length) {
-                L.Noty.show('Введите запрос и снова откройте избранное');
-                return back();
+                items.push({title:'Пока нет сохранённых запросов', subtitle:'Введите текст → красная кнопка → «Сохранить запрос» → ОК', empty:true});
             }
             L.Select.show({
                 title:remove ? 'Какой запрос удалить?' : 'Избранные запросы',
                 items:items,
                 onBack:function () { if (remove) show(false); else back(); },
                 onSelect:function (item) {
+                    if (item.empty) return back();
                     if (item.manage) return show(true);
                     if (item.save) {
                         if (value.length > 300 || /<|&#?\w+;/.test(value)) {
@@ -157,6 +160,10 @@
         return result;
     };
     var selector = '.settings-input, .search__body, .search-box, input[type=search], input[role=searchbox]:not([type=password])';
+    function updateLabel(button) {
+        try { button.textContent = '★ Избранные запросы (' + read().length + ')'; }
+        catch (error) { button.textContent = '★ Избранные запросы'; }
+    }
     function attach(root) {
         if (root.matches('input')) {
             if (root.closest('.search__body,.settings-input,.search-box') || root.nextElementSibling && root.nextElementSibling.classList.contains('favorite-queries-button')) return;
@@ -167,10 +174,16 @@
         var button = document.createElement('button');
         button.className = 'favorite-queries-button';
         button.type = 'button';
-        button.textContent = '★ Избранные запросы';
-        button.style.cssText = 'display:block;margin:.4em auto;padding:.4em .85em;border:0;border-radius:1em;background:#34373c;color:white;font:inherit;font-size:.85em;cursor:pointer';
-        button.onmousedown = function (e) { e.preventDefault(); };
-        button.onclick = function () { menu(root); };
+        updateLabel(button);
+        button.style.cssText = 'display:block;margin:.4em auto;padding:.4em .85em;border:0;border-radius:1em;background:#34373c;color:white;font:inherit;font-size:1em;cursor:pointer;pointer-events:auto;position:relative;z-index:2';
+        function activate(event) {
+            event.preventDefault();
+            event.stopPropagation();
+            menu(root);
+        }
+        button.addEventListener('mousedown', activate);
+        button.addEventListener('click', activate);
+        window.jQuery(button).on('hover:enter', activate);
         if (root.matches('input')) panel.insertBefore(button, root.nextSibling);
         else panel.appendChild(button);
     }
