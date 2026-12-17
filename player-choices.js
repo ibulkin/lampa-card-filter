@@ -31,14 +31,8 @@
     function sameSession(ctx) {
         return current === ctx && L.Player.opened() && L.Activity.active().activity === ctx.page.activity;
     }
-    function nextIndex(ctx) {
-        var item = ctx.list[ctx.index];
-        for (var i=ctx.index+1; i<ctx.list.length; i++) {
-            if (playable(ctx.list[i]) && ctx.list[i].video !== item.video) return i;
-        }
-        return -1;
-    }
-    function start(ctx,index) {
+    function start(ctx,index,source) {
+        if (!sameSession(source)) return;
         var item = ctx.list[index];
         var node = ctx.nodes && ctx.nodes[index];
         var enter;
@@ -50,10 +44,13 @@
             ctx.view.cardRender(ctx.page,item,card);
             enter = card.onEnter;
         }
-        if (typeof enter !== 'function' || !sameSession(ctx)) return resume('Ролик недоступен');
+        if (typeof enter !== 'function') return resume('Ролик недоступен');
         L.Player.close();
         if (L.Player.opened()) return;
-        pending = Object.assign({},ctx,{index:index});
+        var seen = new Set(source.seen);
+        seen.add(source.list[source.index].video);
+        seen.add(item.video);
+        pending = Object.assign({},ctx,{index:index,seen:seen});
         enter();
     }
     function resume(message) {
@@ -61,39 +58,78 @@
         L.Controller.toggle('player');
         if (message) L.Noty.show(message);
     }
-    function request(ctx,params,related) {
+    function recommendations(ctx) {
+        var item = ctx.list[ctx.index];
+        var rel = window.PisiRelated;
+        if (!ctx.view.nextPageReuest) return;
+        if (/^pisi_view_/.test(ctx.page.component) && rel && rel.mods && rel.mods[item.source] &&
+            typeof rel.mods[item.source].related === 'function' && /^https?:/.test(item.video)) {
+            return {page:1,pisi_rel:{mode:'related',src:item.source,url:item.video}};
+        }
+        if (/^sisi_view_/.test(ctx.page.component) && item.related) {
+            return {page:1,url:item.video+(item.video.indexOf('?')<0?'?':'&')+'related=true'};
+        }
+    }
+    function filtered(ctx,rows,automatic) {
+        var seen = new Set(automatic ? ctx.seen : []);
+        seen.add(ctx.list[ctx.index].video);
+        return (Array.isArray(rows) ? rows : []).filter(function (item) {
+            if (!playable(item) || seen.has(item.video)) return false;
+            seen.add(item.video);
+            return true;
+        });
+    }
+    function request(ctx,params,done) {
         var token = ++generation;
         resume('Загрузка списка…');
-        var timer = setTimeout(function () { finish(); },15000);
+        var timer = setTimeout(finish,6000);
         function finish(data) {
             clearTimeout(timer);
             if (token !== generation || !sameSession(ctx) || L.Select.opened()) return;
             generation++;
-            var seen = new Set([ctx.list[ctx.index].video]);
-            var list = (data && data.results || []).filter(function (item) {
-                if (!playable(item) || seen.has(item.video)) return false;
-                seen.add(item.video);
-                return true;
-            });
-            if (!list.length) return resume(related ? 'Похожие ролики не найдены' : 'Больше роликов нет');
-            var result = {page:ctx.page,view:ctx.view,list:list,index:0,params:params,related:related};
-            if (!related) {
-                current = result;
-                return start(result,0);
+            done(data && data.results);
+        }
+        try { ctx.view.nextPageReuest(params,finish,function () {finish();}); }
+        catch (error) { finish(); }
+    }
+    function nextOriginal(ctx) {
+        var base = ctx.origin || ctx;
+        for (var i=base.index+1; i<base.list.length; i++) {
+            var row = base.list[i];
+            if (playable(row) && row.video !== ctx.list[ctx.index].video && !ctx.seen.has(row.video)) {
+                return start(base,i,ctx);
             }
+        }
+        var params = base.params || base.page;
+        if (!base.view.nextPageReuest || base.page.channelQuery ||
+            /^(bookmarks|history|__local_bookmarks__)$/.test(base.page.sourceKey || base.page.url)) {
+            return resume('Больше роликов нет');
+        }
+        var page = Object.assign({},params,{page:(Number(params.page)||1)+1});
+        request(ctx,page,function (rows) {
+            var list = filtered(ctx,rows,true);
+            if (!list.length) return resume('Больше роликов нет');
+            start({page:ctx.page,view:ctx.view,list:list,params:page},0,ctx);
+        });
+    }
+    function related(ctx,automatic) {
+        var params = recommendations(ctx);
+        var native = L.PlayerPlaylist ? L.PlayerPlaylist.get() : [];
+        function choose(rows) {
+            var list = filtered(ctx,rows,automatic);
+            if (!list.length) list = filtered(ctx,native,automatic);
+            if (!list.length) return automatic ? nextOriginal(ctx) : resume('Похожие ролики не найдены');
+            var result = {page:ctx.page,view:ctx.view,list:list,origin:ctx.origin || ctx};
+            if (automatic) return start(result,0,ctx);
             L.Select.show({
                 title:'Похожие ролики',
                 items:list.map(function (item,i) {return {title:label(item),index:i};}),
                 onBack:function () {resume();},
-                onSelect:function (choice) {
-                    if (!sameSession(ctx)) return;
-                    current = result;
-                    start(result,choice.index);
-                }
+                onSelect:function (choice) {start(result,choice.index,ctx);}
             });
         }
-        try { ctx.view.nextPageReuest(params,finish,function () {finish();}); }
-        catch (error) { finish(); }
+        if (params) request(ctx,params,choose);
+        else choose([]);
     }
     function choices() {
         if (!L.Player.opened() || L.Select.opened()) return;
@@ -102,29 +138,10 @@
         var items = [];
         var playlist = L.PlayerPlaylist;
         if (ctx && sameSession(ctx)) {
-            var item = ctx.list[ctx.index];
-            var i = nextIndex(ctx);
-            if (i >= 0) items.push({title:'Следующий по списку',subtitle:label(ctx.list[i]),action:function () { start(ctx,i); }});
-            else if (ctx.view.nextPageReuest && !ctx.related && !ctx.page.channelQuery &&
-                !/^(bookmarks|history|__local_bookmarks__)$/.test(ctx.page.sourceKey || ctx.page.url)) {
-                items.push({title:'Следующий по списку',action:function () {
-                    var params = ctx.params || ctx.page;
-                    request(ctx,Object.assign({},params,{page:(Number(params.page)||1)+1}),false);
-                }});
-            }
-            var rel = window.PisiRelated;
-            if (/^pisi_view_/.test(ctx.page.component) && rel && rel.mods && rel.mods[item.source] &&
-                typeof rel.mods[item.source].related === 'function' && /^https?:/.test(item.video)) {
-                items.push({title:'Похожие ролики',action:function () {
-                    request(ctx,{page:1,pisi_rel:{mode:'related',src:item.source,url:item.video}},true);
-                }});
-            } else if (/^sisi_view_/.test(ctx.page.component) && item.related && ctx.view.nextPageReuest) {
-                items.push({title:'Похожие ролики',action:function () {
-                    request(ctx,{page:1,url:item.video+(item.video.indexOf('?')<0?'?':'&')+'related=true'},true);
-                }});
-            } else if (playlist && playlist.get().some(function (x) {return x.video && x.video!==item.video;})) {
-                items.push({title:'Похожие ролики',action:function () {resume();playlist.show();}});
-            }
+            var canRecommend = recommendations(ctx) || (playlist && playlist.get().some(playable));
+            items.push({title:'Следующий ролик',subtitle:canRecommend ? 'Сначала похожие, затем по списку' : 'По списку',
+                action:function () {related(ctx,true);}});
+            if (canRecommend) items.push({title:'Похожие ролики',action:function () {related(ctx,false);}});
         } else if (playlist && playlist.get().length > 1) {
             if (playlist.canNext()) items.push({title:'Следующий по списку',action:function () {resume();playlist.next();}});
             items.push({title:'Список воспроизведения',action:function () {resume();playlist.show();}});
@@ -136,6 +153,7 @@
         generation++;
         current = pending && name(pending.list[pending.index]) === String(data.title || '').trim() &&
             L.Activity.active().activity === pending.page.activity ? pending : context(data);
+        if (current && !current.seen) current.seen = new Set([current.list[current.index].video]);
         pending = null;
         setTimeout(function () {
             var line = document.querySelector('.player .player-panel__line-one');
@@ -153,13 +171,33 @@
     }
     L.Player.listener.follow('start',ready);
     L.Player.listener.follow('destroy',function () {generation++;current=null;pending=null;});
-    window.addEventListener('keydown',function (e) {
-        if (e.keyCode !== 406 && e.key !== 'ColorF3Blue') return;
-        if (!L.Player.opened() || L.Select.opened() || !/^player/.test(L.Controller.enabled().name)) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (!e.repeat) choices();
-    },true);
+    var pressed = null;
+    function blueKey(event) {
+        if (event.keyCode !== 406 && event.key !== 'ColorF3Blue' && event.code !== 'ColorF3Blue') return;
+        if (!L.Player.opened() || L.Select.opened() || !/^player/.test(L.Controller.enabled().name)) {
+            pressed = null;
+            return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === 'keydown') {
+            if (!event.repeat && (!pressed || Date.now() - pressed.at > 5000)) {
+                pressed = {at:Date.now(),token:generation};
+            }
+            return;
+        }
+        var down = pressed;
+        pressed = null;
+        if (!down || down.token !== generation) return;
+        if (Date.now() - down.at >= 650) return choices();
+        generation++;
+        if (current && sameSession(current)) return related(current,true);
+        if (L.PlayerPlaylist && L.PlayerPlaylist.canNext()) return L.PlayerPlaylist.next();
+        resume('Следующего ролика нет');
+    }
+    window.addEventListener('keydown',blueKey,true);
+    window.addEventListener('keyup',blueKey,true);
+    window.addEventListener('blur',function () { pressed = null; });
     if (L.Player.opened()) ready(L.Player.playdata() || {});
     window.lampaPlayerChoices = true;
 }());
