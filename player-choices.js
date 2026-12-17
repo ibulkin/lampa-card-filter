@@ -43,7 +43,8 @@
         var node = ctx.nodes && ctx.nodes[index];
         var enter;
         if (node && document.body.contains(node) && node.card_data.video === item.video) {
-            enter = function () { window.jQuery(node).trigger('hover:enter'); };
+            // Lampa cards listen with addEventListener, including on webOS.
+            enter = function () { node.dispatchEvent(new CustomEvent('hover:enter', {bubbles:true})); };
         } else if (typeof ctx.view.cardRender === 'function') {
             var card = {render:function () {return null;},onFocus:function () {}};
             ctx.view.cardRender(ctx.page,item,card);
